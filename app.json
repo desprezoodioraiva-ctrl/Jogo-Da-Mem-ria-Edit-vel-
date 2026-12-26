@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Jogo da Memoria",
-    "slug": "jogo-cartas",
+    "slug": "jogo-da-memoria",
     "version": "1.0.0",
     "orientation": "portrait",
     "android": {
