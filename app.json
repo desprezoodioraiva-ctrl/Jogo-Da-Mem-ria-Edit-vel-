@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "android": {
       "package": "com.olhos.jogocartas"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "2861d64a-00b3-4850-ad05-2cee6380c0e2"
+      }
     }
   }
 }
