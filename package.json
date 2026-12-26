@@ -1,0 +1,16 @@
+{
+  "name": "jogo-cartas",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android"
+  },
+  "dependencies": {
+    "expo": "~54.0.0",
+    "expo-image-picker": "~16.0.0",
+    "react": "19.0.0",
+    "react-native": "0.79.0"
+  },
+  "private": true
+}
