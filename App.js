@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,8 +8,11 @@ import {
   SafeAreaView,
   Alert,
   Dimensions,
+  ScrollView,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width } = Dimensions.get('window');
 
@@ -20,6 +23,78 @@ export default function App() {
   const [movimentos, setMovimentos] = useState(0);
   const [bloqueado, setBloqueado] = useState(false);
 
+  // Estados do Cronômetro, Recordes e Vibração
+  const [segundos, setSegundos] = useState(0);
+  const [jogoAtivo, setJogoAtivo] = useState(false);
+  const [melhorTempo, setMelhorTempo] = useState(null);
+  const [melhorMovimentos, setMelhorMovimentos] = useState(null);
+  const [vibracaoAtiva, setVibracaoAtiva] = useState(true);
+
+  useEffect(() => {
+    carregarPreferencias();
+  }, []);
+
+  useEffect(() => {
+    let intervalo = null;
+    if (jogoAtivo) {
+      intervalo = setInterval(() => {
+        setSegundos((s) => s + 1);
+      }, 1000);
+    } else {
+      clearInterval(intervalo);
+    }
+    return () => clearInterval(intervalo);
+  }, [jogoAtivo]);
+
+  const carregarPreferencias = async () => {
+    try {
+      const tempoSalvo = await AsyncStorage.getItem('@recorde_tempo');
+      const movSalvo = await AsyncStorage.getItem('@recorde_movimentos');
+      const vibSalva = await AsyncStorage.getItem('@vibracao_ativa');
+      if (tempoSalvo !== null) setMelhorTempo(Number(tempoSalvo));
+      if (movSalvo !== null) setMelhorMovimentos(Number(movSalvo));
+      if (vibSalva !== null) setVibracaoAtiva(vibSalva === 'true');
+    } catch (e) {}
+  };
+
+  // Alternar vibração e salvar escolha
+  const alternarVibracao = async () => {
+    const novoEstado = !vibracaoAtiva;
+    setVibracaoAtiva(novoEstado);
+    if (novoEstado) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+    try {
+      await AsyncStorage.setItem('@vibracao_ativa', String(novoEstado));
+    } catch (e) {}
+  };
+
+  const salvarRecordes = async (tempoFinal, movFinais) => {
+    try {
+      let novoRecorde = false;
+      if (melhorTempo === null || tempoFinal < melhorTempo) {
+        setMelhorTempo(tempoFinal);
+        await AsyncStorage.setItem('@recorde_tempo', String(tempoFinal));
+        novoRecorde = true;
+      }
+      if (melhorMovimentos === null || movFinais < melhorMovimentos) {
+        setMelhorMovimentos(movFinais);
+        await AsyncStorage.setItem('@recorde_movimentos', String(movFinais));
+        novoRecorde = true;
+      }
+      return novoRecorde;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  const formatarTempo = (totalSegundos) => {
+    const min = Math.floor(totalSegundos / 60);
+    const seg = totalSegundos % 60;
+    return `${min < 10 ? '0' : ''}${min}:${seg < 10 ? '0' : ''}${seg}`;
+  };
+
+  // Selecionar de 2 a 40 fotos da galeria
   const escolherFotos = async () => {
     const permissao = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissao.granted) {
@@ -30,8 +105,8 @@ export default function App() {
     const resultado = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
-      selectionLimit: 8,
-      quality: 0.7,
+      selectionLimit: 40,
+      quality: 0.5,
     });
 
     if (resultado.canceled) return;
@@ -45,6 +120,7 @@ export default function App() {
     iniciarJogo(fotosSelecionadas);
   };
 
+  // Duplicar e embaralhar as cartas
   const iniciarJogo = (fotos) => {
     const pares = [];
     fotos.forEach((foto, index) => {
@@ -61,12 +137,20 @@ export default function App() {
     setViradas([]);
     setEncontradas([]);
     setMovimentos(0);
+    setSegundos(0);
     setBloqueado(false);
+    setJogoAtivo(true);
   };
 
+  // Ao tocar em uma carta
   const tocarCarta = (index) => {
     if (bloqueado || viradas.includes(index) || encontradas.includes(cartas[index].parId)) {
       return;
+    }
+
+    // Vibra apenas se a opção estiver ativada
+    if (vibracaoAtiva) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
 
     const novasViradas = [...viradas, index];
@@ -74,21 +158,34 @@ export default function App() {
 
     if (novasViradas.length === 2) {
       setBloqueado(true);
-      setMovimentos((m) => m + 1);
+      const movAtualizados = movimentos + 1;
+      setMovimentos(movAtualizados);
 
       const [primeira, segunda] = novasViradas;
       if (cartas[primeira].parId === cartas[segunda].parId) {
+        if (vibracaoAtiva) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+
         const novosEncontrados = [...encontradas, cartas[primeira].parId];
         setEncontradas(novosEncontrados);
         setViradas([]);
         setBloqueado(false);
 
         if (novosEncontrados.length === cartas.length / 2) {
-          setTimeout(() => {
-            Alert.alert('Parabéns!', `Você venceu em ${movimentos + 1} movimentos!`);
+          setJogoAtivo(false);
+          setTimeout(async () => {
+            const bateuRecorde = await salvarRecordes(segundos, movAtualizados);
+            Alert.alert(
+              bateuRecorde ? 'Novo Recorde!' : 'Parabéns!',
+              `Você venceu em ${formatarTempo(segundos)} com ${movAtualizados} movimentos!`
+            );
           }, 300);
         }
       } else {
+        if (vibracaoAtiva) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        }
         setTimeout(() => {
           setViradas([]);
           setBloqueado(false);
@@ -97,30 +194,64 @@ export default function App() {
     }
   };
 
-  const colunas = cartas.length <= 6 ? 2 : cartas.length <= 12 ? 3 : 4;
-  const tamanhoCarta = (width - 40 - colunas * 10) / colunas;
+  const colunas =
+    cartas.length <= 6
+      ? 2
+      : cartas.length <= 12
+      ? 3
+      : cartas.length <= 24
+      ? 4
+      : 5;
+
+  const tamanhoCarta = (width - 36 - colunas * 8) / colunas;
 
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Jogo da Memória</Text>
-        <Text style={styles.stats}>Movimentos: {movimentos}</Text>
+        <TouchableOpacity
+          style={[styles.vibButton, !vibracaoAtiva && styles.vibButtonOff]}
+          onPress={alternarVibracao}
+        >
+          <Text style={styles.vibText}>
+            {vibracaoAtiva ? '📳 Vibração: ON' : '📴 Vibração: OFF'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Painel de Tempo, Movimentos e Recordes */}
+      <View style={styles.recordBox}>
+        <View style={styles.statsRow}>
+          <Text style={styles.stats}>⏱ {formatarTempo(segundos)}</Text>
+          <Text style={styles.stats}>   🎯 {movimentos} mov.</Text>
+          {cartas.length > 0 && (
+            <Text style={styles.pairsText}>
+              {'   '}🃏 {encontradas.length}/{cartas.length / 2}
+            </Text>
+          )}
+        </View>
+        <Text style={styles.recordText}>
+          🏆 Recordes: {melhorTempo !== null ? formatarTempo(melhorTempo) : '--:--'} |{' '}
+          {melhorMovimentos !== null ? `${melhorMovimentos} mov.` : '-- mov.'}
+        </Text>
       </View>
 
       <TouchableOpacity style={styles.button} onPress={escolherFotos}>
         <Text style={styles.buttonText}>
-          {cartas.length === 0 ? 'Escolher Fotos da Galeria' : 'Trocar Fotos / Novo Jogo'}
+          {cartas.length === 0
+            ? 'Escolher Fotos (até 40)'
+            : 'Trocar Fotos / Novo Jogo'}
         </Text>
       </TouchableOpacity>
 
       {cartas.length === 0 ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyText}>
-            Toque no botão acima e selecione de 2 a 8 fotos da sua galeria para montar o tabuleiro!
+            Toque no botão acima e selecione de 2 até 40 fotos da sua galeria para montar o tabuleiro!
           </Text>
         </View>
       ) : (
-        <View style={styles.board}>
+        <ScrollView contentContainerStyle={styles.board}>
           {cartas.map((carta, index) => {
             const estaVirada =
               viradas.includes(index) || encontradas.includes(carta.parId);
@@ -139,12 +270,19 @@ export default function App() {
                 {estaVirada ? (
                   <Image source={{ uri: carta.uri }} style={styles.cardImage} />
                 ) : (
-                  <Text style={styles.cardBack}>?</Text>
+                  <Text
+                    style={[
+                      styles.cardBack,
+                      { fontSize: colunas >= 5 ? 20 : 28 },
+                    ]}
+                  >
+                    ?
+                  </Text>
                 )}
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       )}
     </SafeAreaView>
   );
@@ -157,53 +295,31 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingVertical: 15,
+    paddingTop: 15,
+    paddingBottom: 10,
   },
-  title: { color: '#FFF', fontSize: 22, fontWeight: 'bold' },
-  stats: { color: '#FFD166', fontSize: 16, fontWeight: 'bold' },
-  button: {
-    backgroundColor: '#06D6A0',
-    marginHorizontal: 20,
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  buttonText: { color: '#181824', fontWeight: 'bold', fontSize: 16 },
-  emptyBox: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 30,
-  },
-  emptyText: { color: '#AAA', fontSize: 16, textAlign: 'center', lineHeight: 24 },
-  board: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    paddingHorizontal: 15,
-    gap: 10,
-  },
-  card: {
+  title: { color: '#FFF', fontSize: 20, fontWeight: 'bold' },
+  vibButton: {
     backgroundColor: '#2B2D42',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: '#3D405B',
-  },
-  cardFlipped: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
     borderColor: '#06D6A0',
   },
-  cardImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
+  vibButtonOff: {
+    borderColor: '#666',
+    opacity: 0.7,
   },
-  cardBack: {
-    color: '#FFD166',
-    fontSize: 28,
-    fontWeight: 'bold',
+  vibText: { color: '#FFF', fontSize: 12, fontWeight: 'bold' },
+  recordBox: {
+    marginHorizontal: 20,
+    marginBottom: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#232334',
+    borderRadius: 10,
+    alignItems: 'center',
+    gap: 6,
   },
-});
+  statsRow: { flexDirection: 'row', alignItems: 'center' },
